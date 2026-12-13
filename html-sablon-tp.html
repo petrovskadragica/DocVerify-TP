@@ -1,0 +1,1622 @@
+<!DOCTYPE html>
+<html lang="mk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DocuVerify MK - Шаблони и Верификација на Документи</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f1f5f9;
+        }
+
+        .document-canvas {
+            background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+            background-size: 20px 20px;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+        }
+
+        .placed-field {
+            position: absolute;
+            cursor: move;
+            user-select: none;
+            transition: box-shadow 0.2s, border-color 0.2s;
+        }
+
+        .placed-field:hover {
+            box-shadow: 0 4px 12px rgba(59, 130, 246, 0.3);
+        }
+
+        .placed-field.selected {
+            ring: 2px solid #2563eb;
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.3);
+        }
+
+        .resize-handle {
+            position: absolute;
+            right: -4px;
+            bottom: -4px;
+            width: 12px;
+            height: 12px;
+            background-color: #2563eb;
+            border: 2px solid white;
+            border-radius: 50%;
+            cursor: nwse-resize;
+            z-index: 20;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+        }
+
+        .resize-handle:hover {
+            transform: scale(1.2);
+            background-color: #1d4ed8;
+        }
+
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+
+        ::-webkit-scrollbar-track {
+            background: #f1f5f9;
+        }
+
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 4px;
+        }
+
+        ::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+    </style>
+</head>
+<body class="text-slate-800 h-screen flex flex-col overflow-hidden">
+
+<header class="bg-white border-b border-slate-200 text-slate-800 px-5 py-2.5 flex flex-wrap items-center justify-between z-20 gap-3">
+    <div>
+        <h1 class="font-semibold text-base text-slate-900 leading-tight">Обрасци и шаблони</h1>
+        <p class="text-[11px] text-slate-500">Пополнување и проверка на документи</p>
+    </div>
+
+    <div class="flex items-center space-x-1 bg-slate-100 p-1 rounded-lg border border-slate-200">
+        <button id="btnModeEdit" onclick="setMode('edit')"
+                class="px-3 py-1.5 rounded-md text-xs font-semibold bg-white text-slate-900 shadow-sm transition">
+            1. Поставување и правила
+        </button>
+        <button id="btnModeFill" onclick="setMode('fill')"
+                class="px-3 py-1.5 rounded-md text-xs font-medium text-slate-600 hover:text-slate-900 transition">
+            2. Пополнување и преглед
+        </button>
+    </div>
+
+    <div class="flex items-center space-x-2">
+        <label class="cursor-pointer bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-1.5">
+            <i class="fa-solid fa-arrow-up-from-bracket text-slate-500"></i>
+            <span>Прикачи документ</span>
+            <input type="file" id="docUpload" accept="image/*,.pdf,.docx" class="hidden"
+                   onchange="handleDocumentUpload(event)">
+        </label>
+        <button onclick="saveTemplateJSON()"
+                class="bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-1.5"
+                title="Зачувај ги координатите и правилата">
+            <i class="fa-regular fa-floppy-disk text-slate-500"></i>
+            <span>Зачувај шаблон</span>
+        </button>
+        <button onclick="downloadVerifiedDocument()"
+                class="bg-slate-900 hover:bg-slate-800 text-white px-3.5 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-1.5"
+                title="Симни го пополнетиот документ">
+            <i class="fa-solid fa-download text-slate-300"></i>
+            <span>Симни документ</span>
+        </button>
+    </div>
+</header>
+
+<div id="toastContainer" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+<div class="flex-1 flex flex-col lg:flex-row overflow-hidden">
+
+    <aside class="w-full lg:w-72 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col z-10 max-h-48 lg:max-h-full overflow-y-auto">
+        <div class="px-4 py-3 border-b border-slate-100">
+            <h2 class="font-semibold text-xs uppercase tracking-wider text-slate-500">Полиња за шаблон</h2>
+            <p class="text-[11px] text-slate-400 mt-0.5">Повлечете поле врз документот</p>
+        </div>
+
+        <div class="p-3 grid grid-cols-2 lg:grid-cols-1 gap-2" id="draggableTools">
+            <div draggable="true" ondragstart="dragStart(event, 'ime_prezime', 'Име и Презиме', 'full_name')"
+                 class="px-3 py-2.5 bg-white hover:bg-slate-50 border border-slate-200 hover:border-slate-300 rounded-lg cursor-grab active:cursor-grabbing flex items-center gap-2.5 transition">
+                <i class="fa-solid fa-grip-vertical text-slate-300 text-xs"></i>
+                <div>
+                    <div class="text-xs font-semibold text-slate-800">Име и Презиме</div>
+                    <div class="text-[11px] text-slate-400">Минимум 2 збора</div>
+                </div>
+            </div>
+
+            <div draggable="true" ondragstart="dragStart(event, 'embg', 'ЕМБГ', 'embg')"
+                 class="px-3 py-2.5 bg-white hover:bg-slate-50 border border-slate-200 hover:border-slate-300 rounded-lg cursor-grab active:cursor-grabbing flex items-center gap-2.5 transition">
+                <i class="fa-solid fa-grip-vertical text-slate-300 text-xs"></i>
+                <div>
+                    <div class="text-xs font-semibold text-slate-800">ЕМБГ</div>
+                    <div class="text-[11px] text-slate-400">Точно 13 цифри</div>
+                </div>
+            </div>
+
+            <div draggable="true" ondragstart="dragStart(event, 'datum', 'Датум', 'date')"
+                 class="px-3 py-2.5 bg-white hover:bg-slate-50 border border-slate-200 hover:border-slate-300 rounded-lg cursor-grab active:cursor-grabbing flex items-center gap-2.5 transition">
+                <i class="fa-solid fa-grip-vertical text-slate-300 text-xs"></i>
+                <div>
+                    <div class="text-xs font-semibold text-slate-800">Датум</div>
+                    <div class="text-[11px] text-slate-400">Формат ДД.ММ.ГГГГ</div>
+                </div>
+            </div>
+
+            <div draggable="true" ondragstart="dragStart(event, 'arhivski_broj', 'Архивски Број', 'archive')"
+                 class="px-3 py-2.5 bg-white hover:bg-slate-50 border border-slate-200 hover:border-slate-300 rounded-lg cursor-grab active:cursor-grabbing flex items-center gap-2.5 transition">
+                <i class="fa-solid fa-grip-vertical text-slate-300 text-xs"></i>
+                <div>
+                    <div class="text-xs font-semibold text-slate-800">Архивски Број</div>
+                    <div class="text-[11px] text-slate-400">Формат 08-123/2026</div>
+                </div>
+            </div>
+
+            <div draggable="true" ondragstart="dragStart(event, 'komentar', 'Дополнителен Коментар', 'optional')"
+                 class="px-3 py-2.5 bg-white hover:bg-slate-50 border border-slate-200 hover:border-slate-300 rounded-lg cursor-grab active:cursor-grabbing flex items-center gap-2.5 transition">
+                <i class="fa-solid fa-grip-vertical text-slate-300 text-xs"></i>
+                <div>
+                    <div class="text-xs font-semibold text-slate-800">Дополнителен Коментар</div>
+                    <div class="text-[11px] text-slate-400">Незадолжително поле</div>
+                </div>
+            </div>
+
+            <div draggable="true" ondragstart="dragStart(event, 'custom', 'Ново Поле', 'not_empty')"
+                 class="px-3 py-2.5 bg-white hover:bg-slate-50 border border-slate-200 hover:border-slate-300 rounded-lg cursor-grab active:cursor-grabbing flex items-center gap-2.5 transition">
+                <i class="fa-solid fa-plus text-slate-400 text-xs"></i>
+                <div>
+                    <div class="text-xs font-semibold text-slate-800">Слободно Поле</div>
+                    <div class="text-[11px] text-slate-400">Прилагодено правило</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="p-3 border-t border-slate-200 bg-slate-50/70">
+            <div class="flex justify-between items-center mb-1.5">
+                <h3 class="font-semibold text-xs uppercase tracking-wider text-slate-600">
+                    Мои податоци
+                </h3>
+                <button onclick="openDataBankModal()"
+                        class="text-[11px] bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-medium px-2 py-0.5 rounded transition">
+                    Уреди
+                </button>
+            </div>
+            <p class="text-[11px] text-slate-500 mb-2">Вредности кои се повлекуваат во полињата:</p>
+            <div id="userDataPreview"
+                 class="space-y-1 text-[11px] bg-white p-2 rounded-lg border border-slate-200 max-h-28 overflow-y-auto">
+            </div>
+        </div>
+
+        <div class="p-3 mt-auto border-t border-slate-200 bg-slate-50 space-y-2">
+            <button onclick="autoFillFields()"
+                    class="w-full py-2 px-3 bg-slate-900 hover:bg-slate-800 text-white rounded-lg font-medium text-xs transition flex items-center justify-center gap-2">
+                Пополни од мои податоци
+            </button>
+            <button onclick="verifyAllFields()"
+                    class="w-full py-2 px-3 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg font-medium text-xs transition flex items-center justify-center gap-2">
+                Провери правила
+            </button>
+        </div>
+    </aside>
+
+    <main class="flex-1 bg-slate-200/70 overflow-auto p-4 md:p-8 flex justify-center items-start relative"
+          id="workspaceArea">
+
+        <div id="documentContainer"
+             ondragover="allowDrop(event)"
+             ondrop="dropField(event)"
+             class="relative bg-white document-canvas w-[794px] min-h-[1123px] shrink-0 rounded-sm border border-slate-300 transition-all">
+
+            <img id="uploadedDocImage" src="" alt="Прикачен документ"
+                 class="w-full h-auto hidden pointer-events-none select-none">
+
+            <div id="uploadedPdfContainer"
+                 class="w-full hidden pointer-events-none select-none flex flex-col items-center bg-white"></div>
+
+            <div id="uploadedWordContainer"
+                 class="w-full p-12 hidden pointer-events-none select-none bg-white text-slate-800 prose max-w-none leading-relaxed"></div>
+
+            <div id="defaultStateDocument"
+                 class="p-12 text-slate-800 pointer-events-none select-none h-full flex flex-col justify-between">
+                <div>
+                    <div class="text-center border-b-2 border-slate-800 pb-6 mb-8">
+                        <div class="w-16 h-16 mx-auto mb-3 rounded-full border-2 border-slate-800 flex items-center justify-center text-2xl font-serif font-bold">
+                            МК
+                        </div>
+                        <h2 class="text-sm font-bold tracking-widest uppercase">Република Северна Македонија</h2>
+                        <h3 class="text-xs font-semibold uppercase text-slate-600 mt-1">Министерство за дигитална
+                            трансформација и администрација</h3>
+                        <div class="mt-4 flex justify-between text-xs text-slate-600">
+                            <div>Број: ______________________</div>
+                            <div>Датум: ______________________</div>
+                        </div>
+                    </div>
+
+                    <div class="text-center my-8">
+                        <h1 class="text-2xl font-bold uppercase tracking-wide underline decoration-2 underline-offset-4">
+                            ПОТВРДА</h1>
+                        <p class="text-xs text-slate-500 mt-2">За официјална евиденција и верификација на податоци</p>
+                    </div>
+
+                    <div class="space-y-6 text-base leading-loose mt-10 text-justify">
+                        <p>
+                            Врз основа на член 42 од Законот за општата управна постапка, се издава оваа официјална
+                            потврда на лицето:
+                        </p>
+                        <div class="py-2">
+                            <span class="font-semibold">Име и презиме:</span>
+                            ____________________________________________________
+                        </div>
+                        <div class="py-2">
+                            <span class="font-semibold">Единствен матичен број (ЕМБГ):</span>
+                            ______________________________________
+                        </div>
+                        <p>
+                            Со овој документ се потврдува дека наведеното лице ги исполнува сите законски услови и дека
+                            податоците внесени во овој шаблон се точни и верифицирани според пропишаните правила.
+                        </p>
+                        <div class="py-2">
+                            <span class="font-semibold">Дополнителна забелешка / Шифра:</span>
+                            ___________________________________
+                        </div>
+                    </div>
+                </div>
+
+                <div class="mt-24 pt-8 flex justify-between items-end">
+                    <div class="text-center">
+                        <div class="w-24 h-24 rounded-full border border-dashed border-slate-400 flex items-center justify-center text-xs text-slate-400 mx-auto mb-2">
+                            М.П.
+                        </div>
+                        <span class="text-xs text-slate-500">Место за печат</span>
+                    </div>
+                    <div class="text-center">
+                        <div class="w-48 border-b border-slate-800 mb-2"></div>
+                        <span class="text-xs font-semibold">Овластено лице</span>
+                    </div>
+                </div>
+            </div>
+
+            <div id="fieldsOverlay" class="absolute inset-0 z-10"></div>
+        </div>
+    </main>
+
+    <aside class="w-full lg:w-80 bg-white border-t lg:border-t-0 lg:border-l border-slate-200 flex flex-col z-10 max-h-72 lg:max-h-full overflow-y-auto">
+        <div class="p-4 border-b border-slate-100 flex justify-between items-center bg-slate-50">
+            <div>
+                <h2 class="font-semibold text-sm uppercase tracking-wider text-slate-700">Својства & Правила</h2>
+                <p class="text-xs text-slate-400">Конфигурација на избраното поле</p>
+            </div>
+            <span id="fieldCountBadge" class="bg-blue-100 text-blue-700 text-xs font-bold px-2.5 py-1 rounded-full">0 полиња</span>
+        </div>
+
+        <div id="inspectorPanel" class="p-4 space-y-4 hidden">
+
+            <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Назив на полето (Label)</label>
+                <input type="text" id="propLabel" oninput="updateSelectedField()"
+                       class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none">
+            </div>
+
+            <div class="bg-slate-50 p-3 rounded-xl border border-slate-200">
+                <div class="flex justify-between items-center mb-2">
+                    <label class="block text-xs font-semibold text-slate-700">Координати и димензии</label>
+                    <button onclick="autoFitSelectedField()"
+                            class="text-[11px] bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-medium px-2 py-0.5 rounded transition"
+                            title="Прилагоди ширина според текстот и просторот">
+                        Прилагоди ширина
+                    </button>
+                </div>
+                <div class="grid grid-cols-3 gap-2 mb-2">
+                    <div>
+                        <span class="text-[11px] text-slate-500 block">X (px)</span>
+                        <input type="number" id="propX" oninput="updateSelectedField()"
+                               class="w-full px-2 py-1 text-sm border border-slate-300 rounded bg-white">
+                    </div>
+                    <div>
+                        <span class="text-[11px] text-slate-500 block">Y (px)</span>
+                        <input type="number" id="propY" oninput="updateSelectedField()"
+                               class="w-full px-2 py-1 text-sm border border-slate-300 rounded bg-white">
+                    </div>
+                    <div>
+                        <span class="text-[11px] text-slate-500 block">Z (Слој)</span>
+                        <input type="number" id="propZ" oninput="updateSelectedField()"
+                               class="w-full px-2 py-1 text-sm border border-slate-300 rounded bg-white">
+                    </div>
+                </div>
+                <div class="grid grid-cols-3 gap-2 pt-2 border-t border-slate-200">
+                    <div>
+                        <span class="text-[11px] text-slate-500 block">Ширина W (px)</span>
+                        <input type="number" id="propW" oninput="updateSelectedField()"
+                               class="w-full px-2 py-1 text-sm border border-slate-300 rounded bg-white">
+                    </div>
+                    <div>
+                        <span class="text-[11px] text-slate-500 block">Висина H (px)</span>
+                        <input type="number" id="propH" oninput="updateSelectedField()"
+                               class="w-full px-2 py-1 text-sm border border-slate-300 rounded bg-white">
+                    </div>
+                    <div>
+                        <span class="text-[11px] text-slate-500 block">Фонт (px)</span>
+                        <input type="number" id="propFontSize" oninput="updateSelectedField()"
+                               class="w-full px-2 py-1 text-sm border border-slate-300 rounded bg-white">
+                    </div>
+                </div>
+            </div>
+
+            <div class="bg-slate-50 p-3 rounded-xl border border-slate-200">
+                <div class="flex justify-between items-center mb-1.5">
+                    <label class="block text-xs font-semibold text-slate-700">Правило за проверка</label>
+                    <button onclick="openNewRuleModal()"
+                            class="text-[11px] bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-medium px-2 py-0.5 rounded transition"
+                            title="Креирај ново правило во листата">
+                        + Ново правило
+                    </button>
+                </div>
+                <select id="propRuleType" onchange="updateSelectedField()"
+                        class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white mb-2">
+                    <option value="full_name">Име и Презиме (Задолжително мин. 2 збора)</option>
+                    <option value="not_empty">Задолжително поле (не смее да е празно)</option>
+                    <option value="optional">Незадолжително поле (опционален коментар)</option>
+                    <option value="letters">Само букви (еден или повеќе збора)</option>
+                    <option value="embg">ЕМБГ (Точно 13 цифри)</option>
+                    <option value="numbers">Само бројки</option>
+                    <option value="date">Датум (ДД.ММ.ГГГГ)</option>
+                    <option value="archive">Архивски број (Пр. 08-123/2026)</option>
+                    <option value="custom_builder">Конструктор на правило (Број зборови, должина...)</option>
+                    <option value="regex">Прилагоден Regex израз</option>
+                </select>
+
+                <div id="customBuilderContainer"
+                     class="hidden mt-2 p-2.5 bg-white rounded-lg border border-blue-200 space-y-2">
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-[10px] font-semibold text-slate-600">Мин. број зборови</label>
+                            <input type="number" id="propMinWords" min="1" value="2" oninput="updateSelectedField()"
+                                   class="w-full px-2 py-1 text-xs border border-slate-300 rounded">
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-semibold text-slate-600">Мин. карактери</label>
+                            <input type="number" id="propMinChars" min="0" value="3" oninput="updateSelectedField()"
+                                   class="w-full px-2 py-1 text-xs border border-slate-300 rounded">
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <input type="checkbox" id="propCapitalized" onchange="updateSelectedField()"
+                               class="rounded text-blue-600">
+                        <label for="propCapitalized" class="text-[11px] text-slate-700">Секој збор со голема почетна
+                            буква</label>
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-semibold text-slate-600">Мора да содржи знак/текст
+                            (опционално)</label>
+                        <input type="text" id="propMustContain" placeholder="Пр. @ или / или -"
+                               oninput="updateSelectedField()"
+                               class="w-full px-2 py-1 text-xs border border-slate-300 rounded">
+                    </div>
+                </div>
+
+                <div id="customRegexContainer" class="hidden mt-2">
+                    <label class="block text-[11px] text-slate-600 mb-1">Regex шема (Пр. ^[A-Z]{2}-\d{4}$)</label>
+                    <input type="text" id="propCustomRegex" oninput="updateSelectedField()" placeholder="^[0-9]+$"
+                           class="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded bg-white">
+                </div>
+
+                <div class="mt-2">
+                    <label class="block text-[11px] text-slate-600 mb-1">Опис на правилото (за извештај)</label>
+                    <input type="text" id="propRuleDesc" oninput="updateSelectedField()"
+                           class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white">
+                </div>
+            </div>
+
+            <div>
+                <div class="flex justify-between items-center mb-1">
+                    <label class="block text-xs font-semibold text-slate-700">Вредност за пополнување</label>
+                    <span id="validationStatusBadge"
+                          class="text-[11px] font-bold px-2 py-0.5 rounded">Непроверено</span>
+                </div>
+                <input type="text" id="propValue" oninput="updateSelectedField()" placeholder="Внесете вредност..."
+                       class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none font-medium">
+            </div>
+
+            <div class="pt-2 border-t border-slate-100">
+                <button onclick="deleteSelectedField()"
+                        class="w-full py-2 px-3 bg-white hover:bg-red-50 text-red-600 border border-slate-200 hover:border-red-200 rounded-lg text-xs font-medium transition">
+                    Избриши го ова поле
+                </button>
+            </div>
+        </div>
+
+        <div id="emptyInspectorMsg" class="p-8 text-center text-slate-400">
+            <p class="text-xs leading-relaxed">Изберете поле на документот или повлечете ново од левата страна за да ги
+                уредите координатите (X, Y, Z) и правилата.</p>
+        </div>
+
+        <div class="mt-auto border-t border-slate-200 p-4 bg-slate-50">
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">Листа на полиња на
+                документот</h3>
+            <div id="fieldsSummaryList" class="space-y-1.5 max-h-40 overflow-y-auto text-xs">
+            </div>
+        </div>
+    </aside>
+</div>
+
+<div id="verificationReportModal"
+     class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-xl max-w-2xl w-full shadow-xl border border-slate-200 overflow-hidden">
+        <div class="bg-slate-50 border-b border-slate-200 text-slate-900 px-6 py-3.5 flex justify-between items-center">
+            <h3 class="font-semibold text-sm">Извештај за проверка на документот</h3>
+            <button onclick="closeReportModal()" class="text-slate-400 hover:text-slate-700"><i
+                    class="fa-solid fa-xmark text-lg"></i></button>
+        </div>
+        <div class="p-6 max-h-[65vh] overflow-y-auto">
+            <p class="text-xs text-slate-600 mb-4">
+                Документот е преземен. Подолу е деталната проверка дали внесените вистински вредности одговараат на
+                дефинираните правила во шаблонот:
+            </p>
+            <div class="border border-slate-200 rounded-xl overflow-hidden">
+                <table class="w-full text-left border-collapse">
+                    <thead class="bg-slate-100 text-slate-600 text-xs uppercase">
+                    <tr>
+                        <th class="p-3">Поле & Координати</th>
+                        <th class="p-3">Напишано Правило</th>
+                        <th class="p-3">Вистинска Вредност</th>
+                        <th class="p-3 text-center">Статус</th>
+                    </tr>
+                    </thead>
+                    <tbody id="reportTableBody" class="divide-y divide-slate-200 text-sm">
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        <div class="bg-slate-50 px-6 py-3 border-t border-slate-200 flex justify-end">
+            <button onclick="closeReportModal()"
+                    class="px-5 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl font-medium text-sm transition">
+                Затвори Извештај
+            </button>
+        </div>
+    </div>
+</div>
+
+<div id="newRuleModal"
+     class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-xl max-w-md w-full shadow-xl border border-slate-200 overflow-hidden">
+        <div class="bg-slate-50 border-b border-slate-200 text-slate-900 px-6 py-3.5 flex justify-between items-center">
+            <h3 class="font-semibold text-sm">Ново правило во листата</h3>
+            <button onclick="closeNewRuleModal()" class="text-slate-400 hover:text-slate-700"><i
+                    class="fa-solid fa-xmark text-lg"></i></button>
+        </div>
+
+        <div class="p-6 space-y-3">
+            <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Назив на правилото (ќе се појави во
+                    dropdown):</label>
+                <input type="text" id="newRuleName" placeholder="Пр. Адреса (улица и број) или Град"
+                       class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none">
+            </div>
+
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Мин. број зборови:</label>
+                    <input type="number" id="newRuleMinWords" min="1" value="1"
+                           class="w-full px-3 py-1.5 text-sm border border-slate-300 rounded-lg">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Мин. карактери:</label>
+                    <input type="number" id="newRuleMinChars" min="1" value="2"
+                           class="w-full px-3 py-1.5 text-sm border border-slate-300 rounded-lg">
+                </div>
+            </div>
+
+            <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Тип на содржина:</label>
+                <select id="newRuleContentType"
+                        class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white">
+                    <option value="any">Букви, бројки и знаци (Слободен текст)</option>
+                    <option value="letters_only">Само букви (без бројки - пр. за Град/Општина)</option>
+                    <option value="numbers_only">Само бројки</option>
+                    <option value="alphanumeric_required">Мора да содржи и букви и бројки (пр. Адреса)</option>
+                </select>
+            </div>
+
+            <div class="flex items-center gap-2 pt-1">
+                <input type="checkbox" id="newRuleCap" class="rounded text-blue-600">
+                <label for="newRuleCap" class="text-xs text-slate-700">Задолжителна голема почетна буква</label>
+            </div>
+
+            <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Мора да содржи знак/текст
+                    (опционално):</label>
+                <input type="text" id="newRuleMustContain" placeholder="Пр. бр. или / или -"
+                       class="w-full px-3 py-1.5 text-sm border border-slate-300 rounded-lg">
+            </div>
+        </div>
+
+        <div class="bg-slate-50 px-6 py-3 border-t border-slate-200 flex justify-end gap-2">
+            <button onclick="closeNewRuleModal()"
+                    class="px-4 py-2 text-slate-600 hover:text-slate-900 text-sm font-medium">Откажи
+            </button>
+            <button onclick="saveCustomDropdownRule()"
+                    class="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-medium text-sm transition">
+                Зачувај во Dropdown
+            </button>
+        </div>
+    </div>
+</div>
+
+<div id="dataBankModal"
+     class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-xl max-w-lg w-full shadow-xl border border-slate-200 overflow-hidden">
+        <div class="bg-slate-50 border-b border-slate-200 text-slate-900 px-6 py-3.5 flex justify-between items-center">
+            <h3 class="font-semibold text-sm">Мои податоци за пополнување</h3>
+            <button onclick="closeDataBankModal()" class="text-slate-400 hover:text-slate-700"><i
+                    class="fa-solid fa-xmark text-lg"></i></button>
+        </div>
+
+        <div class="p-6 max-h-[70vh] overflow-y-auto space-y-3">
+            <p class="text-xs text-slate-600 mb-3">
+                Овие вредности ги внесувате вие и не се фиксни во кодот. Секој следен пат кога ќе кликнете <b>„Автоматски
+                Пополни“</b>, системот ќе ги повлече според називот или типот на полето.
+            </p>
+
+            <div id="dataBankInputs" class="space-y-3">
+            </div>
+
+            <div class="pt-3 border-t border-slate-200">
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Додај нов податок (Клуч / Назив на поле и
+                    Вредност):</label>
+                <div class="flex gap-2">
+                    <input type="text" id="newDataKey" placeholder="Пр. Адреса"
+                           class="w-1/3 px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg">
+                    <input type="text" id="newDataValue" placeholder="Пр. ул. Илинденска бр. 10"
+                           class="flex-1 px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg">
+                    <button onclick="addNewDataEntry()"
+                            class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold">
+                        <i class="fa-solid fa-plus"></i>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <div class="bg-slate-50 px-6 py-3 border-t border-slate-200 flex justify-between items-center">
+            <button onclick="exportUserDataJSON()"
+                    class="text-xs text-slate-600 hover:text-slate-900 font-medium flex items-center gap-1">
+                <i class="fa-solid fa-download"></i> Извези податоци (JSON)
+            </button>
+            <button onclick="saveAndCloseDataBank()"
+                    class="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-medium text-sm transition">
+                Зачувај Вредности
+            </button>
+        </div>
+    </div>
+</div>
+
+<script>
+    let fields = [];
+    let selectedFieldId = null;
+    let currentMode = 'edit'; // 'edit' или 'fill'
+    let draggedTool = null;
+
+    let userSavedValues = [
+        {key: 'Име и презиме', matchType: 'ime_prezime', value: ''},
+        {key: 'ЕМБГ', matchType: 'embg', value: ''},
+        {key: 'Датум', matchType: 'datum', value: ''},
+        {key: 'Архивски број', matchType: 'arhivski_broj', value: ''},
+        {key: 'Дополнителен Коментар', matchType: 'komentar', value: ''}
+    ];
+
+    const validationRules = {
+        full_name: {
+            name: 'Име и Презиме (Мин. 2 збора, само букви)',
+            regex: /^[a-zA-Zа-шА-ШѓЃѕЅјЈљЉњЊќЌџЏ\-]{2,}(\s+[a-zA-Zа-шА-ШѓЃѕЅјЈљЉњЊќЌџЏ\-]{2,})+$/
+        },
+        not_empty: {
+            name: 'Задолжително поле',
+            regex: /.+/
+        },
+        optional: {
+            name: 'Незадолжително поле (Опционално)',
+            regex: /.*/
+        },
+        letters: {
+            name: 'Само букви (Кирилица/Латиница)',
+            regex: /^[a-zA-Zа-шА-ШѓЃѕЅјЈљЉњЊќЌџЏ\s\-]+$/
+        },
+        embg: {
+            name: 'ЕМБГ (Точно 13 цифри)',
+            regex: /^\d{13}$/
+        },
+        numbers: {
+            name: 'Само бројки',
+            regex: /^\d+$/
+        },
+        date: {
+            name: 'Датум (ДД.ММ.ГГГГ)',
+            regex: /^(0[1-9]|[12][0-9]|3[01])\.(0[1-9]|1[0-2])\.\d{4}$/
+        },
+        archive: {
+            name: 'Архивски број (XX-XXX/XXXX)',
+            regex: /^\d{2}-\d{1,5}\/\d{4}$/
+        }
+    };
+
+    window.onload = () => {
+        if (window.pdfjsLib) {
+            pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        }
+        addFieldToCanvas('arhivski_broj', 'Архивски број', 'archive', 135, 198, 10, 165, 28, '');
+        addFieldToCanvas('datum', 'Датум на издавање', 'date', 540, 198, 10, 165, 28, '');
+        addFieldToCanvas('ime_prezime', 'Име и презиме', 'full_name', 210, 428, 10, 420, 32, '');
+        addFieldToCanvas('embg', 'ЕМБГ', 'embg', 335, 482, 10, 295, 32, '');
+        selectField(fields[0].id);
+        renderUserDataPreview();
+        showToast('Добредојдовте! Внесете ваши податоци во „Мои Податоци“ за автоматско повлекување.', 'info');
+    };
+
+    function autoFillFields() {
+        if (fields.length === 0) {
+            showToast('Прво додадете полиња на документот!', 'warning');
+            return;
+        }
+
+        let filledCount = 0;
+
+        fields.forEach(field => {
+            const normalizedLabel = field.label.toLowerCase().trim();
+
+            let matchedEntry = userSavedValues.find(item =>
+                item.key.toLowerCase().trim() === normalizedLabel &&
+                item.value && item.value.trim() !== ''
+            );
+
+            if (!matchedEntry && field.type !== 'custom') {
+                matchedEntry = userSavedValues.find(item =>
+                    item.matchType && item.matchType === field.type &&
+                    item.value && item.value.trim() !== ''
+                );
+            }
+
+            if (matchedEntry) {
+                field.value = matchedEntry.value;
+                filledCount++;
+            }
+
+            autoFitFieldDimensions(field);
+            validateSingleField(field);
+        });
+
+        if (filledCount === 0) {
+            showToast('Нема соодветни вредности во „Мои Податоци“ за називите на овие полиња!', 'warning');
+            openDataBankModal();
+            return;
+        }
+
+        setMode('fill');
+        updateInspector();
+        showToast(`Повлечени и пополнети ${filledCount} вредности според називот на секое поле!`, 'success');
+    }
+
+    function renderUserDataPreview() {
+        const container = document.getElementById('userDataPreview');
+        if (!container) return;
+
+        const filledItems = userSavedValues.filter(i => i.value && i.value.trim() !== '');
+        if (filledItems.length === 0) {
+            container.innerHTML = `<div class="text-slate-400 italic py-1">Нема внесени податоци. Кликнете „Уреди“ погоре.</div>`;
+            return;
+        }
+
+        container.innerHTML = filledItems.map(item => `
+                <div class="flex justify-between items-center border-b border-slate-100 last:border-0 py-1">
+                    <span class="font-medium text-slate-600 truncate pr-2">${item.key}:</span>
+                    <span class="font-semibold text-slate-800 truncate">${item.value}</span>
+                </div>
+            `).join('');
+    }
+
+    function openDataBankModal() {
+        const list = document.getElementById('dataBankInputs');
+        list.innerHTML = userSavedValues.map((item, index) => `
+                <div class="flex items-center gap-2 bg-slate-50 p-2 rounded-lg border border-slate-200">
+                    <div class="w-1/3">
+                        <input type="text" value="${item.key}" onchange="userSavedValues[${index}].key = this.value" class="w-full px-2 py-1 text-xs font-semibold bg-white border border-slate-300 rounded">
+                    </div>
+                    <div class="flex-1">
+                        <input type="text" value="${item.value}" placeholder="Внесете вредност..." oninput="userSavedValues[${index}].value = this.value" class="w-full px-2.5 py-1 text-xs bg-white border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 outline-none">
+                    </div>
+                    <button onclick="removeDataEntry(${index})" class="text-red-500 hover:text-red-700 px-1.5" title="Избриши">
+                        <i class="fa-solid fa-trash-can text-xs"></i>
+                    </button>
+                </div>
+            `).join('');
+
+        document.getElementById('dataBankModal').classList.remove('hidden');
+    }
+
+    function addNewDataEntry() {
+        const keyInput = document.getElementById('newDataKey');
+        const valInput = document.getElementById('newDataValue');
+        const key = keyInput.value.trim();
+        const value = valInput.value.trim();
+
+        if (!key) {
+            showToast('Внесете назив на полето (клуч)!', 'warning');
+            return;
+        }
+
+        const existingIndex = userSavedValues.findIndex(i => i.key.toLowerCase().trim() === key.toLowerCase());
+        if (existingIndex !== -1) {
+            userSavedValues[existingIndex].value = value;
+        } else {
+            userSavedValues.push({key, matchType: null, value});
+        }
+
+        keyInput.value = '';
+        valInput.value = '';
+        openDataBankModal();
+    }
+
+    function removeDataEntry(index) {
+        userSavedValues.splice(index, 1);
+        openDataBankModal();
+    }
+
+    function saveAndCloseDataBank() {
+        fields.forEach(f => {
+            if (f.value && f.value.trim() !== '') {
+                const existing = userSavedValues.find(item => item.key.toLowerCase() === f.label.toLowerCase());
+                if (!existing) {
+                    userSavedValues.push({key: f.label, matchType: f.type, value: f.value});
+                }
+            }
+        });
+
+        renderUserDataPreview();
+        closeDataBankModal();
+        showToast('Вашите податоци се зачувани и подготвени за повлекување!', 'success');
+    }
+
+    function closeDataBankModal() {
+        document.getElementById('dataBankModal').classList.add('hidden');
+    }
+
+    function exportUserDataJSON() {
+        const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(userSavedValues, null, 2));
+        const a = document.createElement('a');
+        a.setAttribute("href", dataStr);
+        a.setAttribute("download", "moi_podatoci_za_popolnuvanje.json");
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+    }
+
+    async function handleDocumentUpload(event) {
+        const file = event.target.files[0];
+        if (!file) return;
+
+        const imgEl = document.getElementById('uploadedDocImage');
+        const pdfEl = document.getElementById('uploadedPdfContainer');
+        const wordEl = document.getElementById('uploadedWordContainer');
+        const defaultDoc = document.getElementById('defaultStateDocument');
+
+        imgEl.classList.add('hidden');
+        pdfEl.classList.add('hidden');
+        pdfEl.innerHTML = '';
+        wordEl.classList.add('hidden');
+        wordEl.innerHTML = '';
+        defaultDoc.classList.add('hidden');
+
+        const fileName = file.name.toLowerCase();
+
+        try {
+            if (file.type.startsWith('image/')) {
+                const reader = new FileReader();
+                reader.onload = function (e) {
+                    imgEl.src = e.target.result;
+                    imgEl.classList.remove('hidden');
+                    resetFieldsForNewDoc('Сликата е успешно прикачена! Поставете полиња со Drag & Drop.');
+                };
+                reader.readAsDataURL(file);
+
+            } else if (fileName.endsWith('.pdf') || file.type === 'application/pdf') {
+                showToast('Се вчитува PDF документот...', 'info');
+                const arrayBuffer = await file.arrayBuffer();
+                const pdf = await pdfjsLib.getDocument({data: arrayBuffer}).promise;
+
+                pdfEl.classList.remove('hidden');
+                const targetWidth = 794;
+
+                for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+                    const page = await pdf.getPage(pageNum);
+                    const unscaledViewport = page.getViewport({scale: 1});
+                    const scale = targetWidth / unscaledViewport.width;
+                    const viewport = page.getViewport({scale});
+
+                    const canvas = document.createElement('canvas');
+                    const context = canvas.getContext('2d');
+                    canvas.width = viewport.width;
+                    canvas.height = viewport.height;
+                    canvas.className = 'w-full h-auto block border-b border-slate-200';
+
+                    await page.render({canvasContext: context, viewport}).promise;
+                    pdfEl.appendChild(canvas);
+                }
+                resetFieldsForNewDoc(`PDF документот (${pdf.numPages} стр.) е вчитан! Поставете полиња.`);
+
+            } else if (fileName.endsWith('.docx')) {
+                showToast('Се вчитува Word документот...', 'info');
+                const arrayBuffer = await file.arrayBuffer();
+                const result = await mammoth.convertToHtml({arrayBuffer});
+
+                wordEl.innerHTML = result.value || '<p class="text-slate-400">Празен Word документ.</p>';
+                wordEl.classList.remove('hidden');
+                resetFieldsForNewDoc('Word документот е вчитан! Поставете полиња врз празните места.');
+
+            } else {
+                defaultDoc.classList.remove('hidden');
+                showToast('Неподдржан формат! Ве молиме прикачете Слика, PDF или Word (.docx).', 'error');
+            }
+        } catch (err) {
+            console.error(err);
+            defaultDoc.classList.remove('hidden');
+            showToast('Грешка при читање на документот. Проверете дали фајлот е исправен.', 'error');
+        }
+    }
+
+    function resetFieldsForNewDoc(successMessage) {
+        fields = [];
+        selectedFieldId = null;
+        renderFields();
+        updateInspector();
+        showToast(successMessage, 'success');
+    }
+
+    function handleImageUpload(event) {
+        const file = event.target.files[0];
+        if (!file) return;
+
+        const reader = new FileReader();
+        reader.onload = function (e) {
+            const img = document.getElementById('uploadedDocImage');
+            const defaultDoc = document.getElementById('defaultStateDocument');
+
+            img.src = e.target.result;
+            img.classList.remove('hidden');
+            defaultDoc.classList.add('hidden');
+
+            fields = [];
+            selectedFieldId = null;
+            renderFields();
+            updateInspector();
+            showToast('Документот е успешно прикачен! Сега поставете полиња со Drag & Drop.', 'success');
+        };
+        reader.readAsDataURL(file);
+    }
+
+    function setMode(mode) {
+        currentMode = mode;
+        const btnEdit = document.getElementById('btnModeEdit');
+        const btnFill = document.getElementById('btnModeFill');
+
+        if (mode === 'edit') {
+            btnEdit.className = 'px-3 py-1.5 rounded-md text-xs font-semibold bg-white text-slate-900 shadow-sm transition';
+            btnFill.className = 'px-3 py-1.5 rounded-md text-xs font-medium text-slate-600 hover:text-slate-900 transition';
+        } else {
+            btnFill.className = 'px-3 py-1.5 rounded-md text-xs font-semibold bg-white text-slate-900 shadow-sm transition';
+            btnEdit.className = 'px-3 py-1.5 rounded-md text-xs font-medium text-slate-600 hover:text-slate-900 transition';
+        }
+        renderFields();
+    }
+
+    function dragStart(event, type, label, ruleType) {
+        draggedTool = {type, label, ruleType};
+        event.dataTransfer.setData('text/plain', type);
+    }
+
+    function allowDrop(event) {
+        event.preventDefault();
+    }
+
+    function dropField(event) {
+        event.preventDefault();
+        if (!draggedTool) return;
+
+        const container = document.getElementById('documentContainer');
+        const rect = container.getBoundingClientRect();
+
+        const x = Math.max(0, Math.round(event.clientX - rect.left - 80));
+        const y = Math.max(0, Math.round(event.clientY - rect.top - 16));
+        const z = fields.length + 10;
+
+        const maxAvailableWidth = Math.max(120, 746 - x);
+        const defaultWidths = {
+            ime_prezime: 360,
+            embg: 220,
+            datum: 160,
+            arhivski_broj: 180,
+            komentar: 340,
+            custom: 220
+        };
+        const autoWidth = Math.min(defaultWidths[draggedTool.type] || 200, maxAvailableWidth);
+        const autoHeight = 32;
+
+        addFieldToCanvas(draggedTool.type, draggedTool.label, draggedTool.ruleType, x, y, z, autoWidth, autoHeight, '');
+        draggedTool = null;
+        showToast('Полето е поставено и автоматски прилагодено на просторот.', 'success');
+    }
+
+    function addFieldToCanvas(type, label, ruleType, x, y, z, width = 200, height = 32, value = '') {
+        const id = 'field_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
+        const ruleInfo = validationRules[ruleType] || validationRules.not_empty;
+
+        const newField = {
+            id,
+            type,
+            label,
+            ruleType,
+            ruleDesc: ruleInfo.name,
+            customRegex: '',
+            builderConfig: {minWords: 2, minChars: 3, capitalized: false, mustContain: ''},
+            x,
+            y,
+            z,
+            width,
+            height,
+            fontSize: 14,
+            value,
+            isValid: null
+        };
+
+        fields.push(newField);
+        validateSingleField(newField);
+        renderFields();
+        selectField(id);
+    }
+
+    function autoFitFieldDimensions(field) {
+        const containerWidth = 746;
+        const textToMeasure = field.value && field.value.trim() !== '' ? field.value : `[${field.label}]`;
+
+        const span = document.createElement('span');
+        span.style.visibility = 'hidden';
+        span.style.position = 'absolute';
+        span.style.fontFamily = "'Inter', sans-serif";
+        span.style.fontSize = field.fontSize + 'px';
+        span.style.fontWeight = '600';
+        span.textContent = textToMeasure;
+        document.body.appendChild(span);
+
+        const measuredTextWidth = span.offsetWidth + 32;
+        document.body.removeChild(span);
+
+        const maxAllowedWidth = Math.max(80, containerWidth - field.x);
+
+        if (measuredTextWidth > field.width) {
+            if (measuredTextWidth <= maxAllowedWidth) {
+                field.width = measuredTextWidth;
+            } else {
+                field.width = maxAllowedWidth;
+                const ratio = maxAllowedWidth / measuredTextWidth;
+                field.fontSize = Math.max(10, Math.floor(field.fontSize * ratio));
+            }
+        } else if (field.value && field.value.trim() !== '') {
+            field.width = Math.max(110, Math.min(measuredTextWidth, maxAllowedWidth));
+        }
+    }
+
+    function autoFitSelectedField() {
+        const field = fields.find(f => f.id === selectedFieldId);
+        if (!field) return;
+        field.fontSize = 14;
+        autoFitFieldDimensions(field);
+        updateInspector();
+        renderFields();
+        showToast('Димензиите се прилагодени според текстот и просторот!', 'success');
+    }
+
+    function validateSingleField(field) {
+        if (field.ruleType === 'optional') {
+            field.isValid = true;
+            return true;
+        }
+
+        if (!field.value || field.value.trim() === '') {
+            field.isValid = false;
+            return false;
+        }
+
+        const trimmedVal = field.value.trim();
+
+        if (field.ruleType.startsWith('user_rule_')) {
+            const ruleObj = validationRules[field.ruleType];
+            if (!ruleObj || !ruleObj.customConfig) {
+                field.isValid = true;
+                return true;
+            }
+            const cfg = ruleObj.customConfig;
+            const words = trimmedVal.split(/\s+/).filter(Boolean);
+
+            if (words.length < (cfg.minWords || 1)) {
+                field.isValid = false;
+                return false;
+            }
+            if (trimmedVal.length < (cfg.minChars || 1)) {
+                field.isValid = false;
+                return false;
+            }
+
+            if (cfg.contentType === 'letters_only' && !/^[a-zA-Zа-шА-ШѓЃѕЅјЈљЉњЊќЌџЏ\s\-]+$/.test(trimmedVal)) {
+                field.isValid = false;
+                return false;
+            }
+            if (cfg.contentType === 'numbers_only' && !/^\d+$/.test(trimmedVal)) {
+                field.isValid = false;
+                return false;
+            }
+            if (cfg.contentType === 'alphanumeric_required' && (!/[a-zA-Zа-шА-ШѓЃѕЅјЈљЉњЊќЌџЏ]/.test(trimmedVal) || !/\d/.test(trimmedVal))) {
+                field.isValid = false;
+                return false;
+            }
+            if (cfg.capitalized && !words.every(w => /^[A-ZА-ШЃЅЈЉЊЌЏ]/.test(w))) {
+                field.isValid = false;
+                return false;
+            }
+            if (cfg.mustContain && !trimmedVal.includes(cfg.mustContain)) {
+                field.isValid = false;
+                return false;
+            }
+
+            field.isValid = true;
+            return true;
+        }
+
+        if (field.ruleType === 'custom_builder') {
+            const cfg = field.builderConfig || {minWords: 1, minChars: 0, capitalized: false, mustContain: ''};
+            const words = trimmedVal.split(/\s+/).filter(Boolean);
+
+            if (words.length < cfg.minWords) {
+                field.isValid = false;
+                return false;
+            }
+            if (trimmedVal.length < cfg.minChars) {
+                field.isValid = false;
+                return false;
+            }
+            if (cfg.capitalized && !words.every(w => /^[A-ZА-ШЃЅЈЉЊЌЏ]/.test(w))) {
+                field.isValid = false;
+                return false;
+            }
+            if (cfg.mustContain && !trimmedVal.includes(cfg.mustContain)) {
+                field.isValid = false;
+                return false;
+            }
+
+            field.isValid = true;
+            return true;
+        }
+
+        if (field.ruleType === 'regex') {
+            if (!field.customRegex) {
+                field.isValid = true;
+                return true;
+            }
+            try {
+                const regex = new RegExp(field.customRegex);
+                field.isValid = regex.test(trimmedVal);
+            } catch (e) {
+                field.isValid = false;
+            }
+            return field.isValid;
+        }
+
+        const ruleObj = validationRules[field.ruleType];
+        if (ruleObj && ruleObj.regex) {
+            field.isValid = ruleObj.regex.test(trimmedVal);
+        } else {
+            field.isValid = true;
+        }
+        return field.isValid;
+    }
+
+    function renderFields() {
+        const overlay = document.getElementById('fieldsOverlay');
+        if (!overlay) return;
+        overlay.innerHTML = '';
+
+        const countBadge = document.getElementById('fieldCountBadge');
+        if (countBadge) {
+            countBadge.textContent = `${fields.length} ${fields.length === 1 ? 'поле' : 'полиња'}`;
+        }
+
+        fields.forEach(field => {
+            const el = document.createElement('div');
+            const isSelected = field.id === selectedFieldId;
+
+            el.style.left = field.x + 'px';
+            el.style.top = field.y + 'px';
+            el.style.zIndex = field.z;
+            el.style.width = field.width + 'px';
+            el.style.minHeight = field.height + 'px';
+            el.style.height = 'auto';
+            el.style.fontSize = field.fontSize + 'px';
+            el.style.lineHeight = '1.45';
+
+            let borderClass = 'border-blue-400 bg-blue-50/75 text-blue-900';
+            let iconHtml = '';
+
+            if (currentMode === 'fill') {
+                if (!field.value || field.value.trim() === '') {
+                    if (field.ruleType === 'optional') {
+                        borderClass = 'border-transparent bg-transparent text-slate-900';
+                    } else {
+                        borderClass = 'border-dashed border-amber-400 bg-amber-50/60 text-amber-800';
+                    }
+                } else if (field.isValid) {
+                    borderClass = 'border-transparent bg-transparent text-slate-900 font-semibold';
+                } else {
+                    borderClass = 'border-2 border-red-500 bg-red-50/90 text-red-800 font-semibold';
+                    iconHtml = '<i class="fa-solid fa-circle-exclamation text-red-600 ml-1.5 text-xs shrink-0"></i>';
+                }
+            } else {
+                if (isSelected) {
+                    borderClass = 'border-2 border-blue-600 bg-blue-100/85 text-blue-950 font-semibold';
+                }
+            }
+
+            el.className = `placed-field px-2.5 py-1 rounded border flex items-center justify-between ${borderClass} ${isSelected && currentMode === 'edit' ? 'selected' : ''}`;
+
+            const displayText = (field.value && field.value.trim() !== '')
+                ? field.value
+                : (currentMode === 'fill' && field.ruleType === 'optional' ? '' : `[${field.label}]`);
+
+            el.innerHTML = `<span class="block w-full pb-0.5 leading-normal whitespace-nowrap">${displayText}</span>${iconHtml}`;
+
+            if (currentMode === 'edit' && isSelected) {
+                const resizeHandle = document.createElement('div');
+                resizeHandle.className = 'resize-handle';
+                resizeHandle.title = 'Повлечи за промена на ширина и висина';
+                resizeHandle.onmousedown = (e) => startResizeField(e, field);
+                el.appendChild(resizeHandle);
+            }
+
+            el.onmousedown = (e) => {
+                if (e.target.classList.contains('resize-handle')) return;
+                e.stopPropagation();
+                selectField(field.id);
+                startDragExistingField(e, field);
+            };
+
+            overlay.appendChild(el);
+        });
+
+        updateSummaryList();
+    }
+
+    function startDragExistingField(e, field) {
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const origX = field.x;
+        const origY = field.y;
+
+        function onMouseMove(moveEvent) {
+            const dx = moveEvent.clientX - startX;
+            const dy = moveEvent.clientY - startY;
+            field.x = Math.max(0, Math.round(origX + dx));
+            field.y = Math.max(0, Math.round(origY + dy));
+            renderFields();
+            if (selectedFieldId === field.id) {
+                document.getElementById('propX').value = field.x;
+                document.getElementById('propY').value = field.y;
+            }
+        }
+
+        function onMouseUp() {
+            document.removeEventListener('mousemove', onMouseMove);
+            document.removeEventListener('mouseup', onMouseUp);
+        }
+
+        document.addEventListener('mousemove', onMouseMove);
+        document.addEventListener('mouseup', onMouseUp);
+    }
+
+    function startResizeField(e, field) {
+        e.stopPropagation();
+        e.preventDefault();
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const origW = field.width;
+        const origH = field.height;
+
+        function onMouseMove(moveEvent) {
+            const dx = moveEvent.clientX - startX;
+            const dy = moveEvent.clientY - startY;
+            field.width = Math.max(60, Math.round(origW + dx));
+            field.height = Math.max(22, Math.round(origH + dy));
+            renderFields();
+            if (selectedFieldId === field.id) {
+                document.getElementById('propW').value = field.width;
+                document.getElementById('propH').value = field.height;
+            }
+        }
+
+        function onMouseUp() {
+            document.removeEventListener('mousemove', onMouseMove);
+            document.removeEventListener('mouseup', onMouseUp);
+        }
+
+        document.addEventListener('mousemove', onMouseMove);
+        document.addEventListener('mouseup', onMouseUp);
+    }
+
+    function selectField(id) {
+        selectedFieldId = id;
+        renderFields();
+        updateInspector();
+    }
+
+    function updateInspector() {
+        const inspector = document.getElementById('inspectorPanel');
+        const emptyMsg = document.getElementById('emptyInspectorMsg');
+        const field = fields.find(f => f.id === selectedFieldId);
+
+        if (!field) {
+            if (inspector) inspector.classList.add('hidden');
+            if (emptyMsg) emptyMsg.classList.remove('hidden');
+            return;
+        }
+
+        if (inspector) inspector.classList.remove('hidden');
+        if (emptyMsg) emptyMsg.classList.add('hidden');
+
+        document.getElementById('propLabel').value = field.label;
+        document.getElementById('propX').value = field.x;
+        document.getElementById('propY').value = field.y;
+        document.getElementById('propZ').value = field.z;
+        document.getElementById('propW').value = field.width;
+        document.getElementById('propH').value = field.height;
+        document.getElementById('propFontSize').value = field.fontSize;
+        document.getElementById('propRuleType').value = field.ruleType;
+        document.getElementById('propRuleDesc').value = field.ruleDesc;
+        document.getElementById('propCustomRegex').value = field.customRegex || '';
+        document.getElementById('propValue').value = field.value || '';
+
+        if (field.builderConfig) {
+            document.getElementById('propMinWords').value = field.builderConfig.minWords || 1;
+            document.getElementById('propMinChars').value = field.builderConfig.minChars || 0;
+            document.getElementById('propCapitalized').checked = !!field.builderConfig.capitalized;
+            document.getElementById('propMustContain').value = field.builderConfig.mustContain || '';
+        }
+
+        document.getElementById('customRegexContainer').classList.toggle('hidden', field.ruleType !== 'regex');
+        document.getElementById('customBuilderContainer').classList.toggle('hidden', field.ruleType !== 'custom_builder');
+
+        updateValidationBadge(field);
+    }
+
+    function updateValidationBadge(field) {
+        const badge = document.getElementById('validationStatusBadge');
+        if (!badge) return;
+
+        if ((!field.value || field.value.trim() === '') && field.ruleType !== 'optional') {
+            badge.textContent = 'Непополнето';
+            badge.className = 'text-[11px] font-bold px-2 py-0.5 rounded bg-slate-200 text-slate-600';
+        } else if (field.isValid) {
+            badge.textContent = field.ruleType === 'optional' && !field.value ? 'Опционално ✓' : 'Валидно ✓';
+            badge.className = 'text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-700';
+        } else {
+            badge.textContent = 'Невалидно ✗';
+            badge.className = 'text-[11px] font-bold px-2 py-0.5 rounded bg-red-100 text-red-700';
+        }
+    }
+
+    function updateSelectedField() {
+        const field = fields.find(f => f.id === selectedFieldId);
+        if (!field) return;
+
+        field.label = document.getElementById('propLabel').value;
+        field.x = parseInt(document.getElementById('propX').value) || 0;
+        field.y = parseInt(document.getElementById('propY').value) || 0;
+        field.z = parseInt(document.getElementById('propZ').value) || 1;
+        field.width = Math.max(40, parseInt(document.getElementById('propW').value) || 150);
+        field.height = Math.max(20, parseInt(document.getElementById('propH').value) || 30);
+        field.fontSize = Math.max(8, parseInt(document.getElementById('propFontSize').value) || 14);
+
+        const newRuleType = document.getElementById('propRuleType').value;
+        if (newRuleType !== field.ruleType) {
+            field.ruleType = newRuleType;
+            const ruleInfo = validationRules[newRuleType];
+            field.ruleDesc = ruleInfo ? ruleInfo.name : 'Прилагодено правило';
+            document.getElementById('propRuleDesc').value = field.ruleDesc;
+        } else {
+            field.ruleDesc = document.getElementById('propRuleDesc').value;
+        }
+
+        if (field.ruleType === 'custom_builder') {
+            const minWords = parseInt(document.getElementById('propMinWords').value) || 1;
+            const minChars = parseInt(document.getElementById('propMinChars').value) || 0;
+            const capitalized = document.getElementById('propCapitalized').checked;
+            const mustContain = document.getElementById('propMustContain').value;
+
+            field.builderConfig = {minWords, minChars, capitalized, mustContain};
+
+            let parts = [`Мин. ${minWords} збор(а)`, `мин. ${minChars} знаци`];
+            if (capitalized) parts.push('голема почетна буква');
+            if (mustContain) parts.push(`содржи "${mustContain}"`);
+            field.ruleDesc = parts.join(', ');
+            document.getElementById('propRuleDesc').value = field.ruleDesc;
+        }
+
+        field.customRegex = document.getElementById('propCustomRegex').value;
+        const oldValue = field.value;
+        field.value = document.getElementById('propValue').value;
+
+        if (field.value !== oldValue && field.value.trim() !== '') {
+            autoFitFieldDimensions(field);
+            document.getElementById('propW').value = field.width;
+            document.getElementById('propFontSize').value = field.fontSize;
+        }
+
+        document.getElementById('customRegexContainer').classList.toggle('hidden', field.ruleType !== 'regex');
+        document.getElementById('customBuilderContainer').classList.toggle('hidden', field.ruleType !== 'custom_builder');
+
+        validateSingleField(field);
+        updateValidationBadge(field);
+        renderFields();
+    }
+
+    function deleteSelectedField() {
+        if (!selectedFieldId) return;
+        fields = fields.filter(f => f.id !== selectedFieldId);
+        selectedFieldId = fields.length > 0 ? fields[0].id : null;
+        renderFields();
+        updateInspector();
+        showToast('Полето е избришано.', 'info');
+    }
+
+    function verifyAllFields() {
+        if (fields.length === 0) {
+            showToast('Нема полиња за верификација.', 'warning');
+            return;
+        }
+
+        let validCount = 0;
+        fields.forEach(f => {
+            if (validateSingleField(f)) validCount++;
+        });
+
+        renderFields();
+        updateInspector();
+
+        if (validCount === fields.length) {
+            showToast(`Сите ${fields.length} полиња се успешно верифицирани!`, 'success');
+        } else {
+            showToast(`Верифицирани ${validCount} од ${fields.length} полиња. Проверете ги црвените полиња.`, 'error');
+        }
+    }
+
+    function updateSummaryList() {
+        const list = document.getElementById('fieldsSummaryList');
+        if (fields.length === 0) {
+            list.innerHTML = '<p class="text-slate-400 italic">Нема додадени полиња.</p>';
+            return;
+        }
+
+        list.innerHTML = fields.map(f => {
+            const statusBadge = (!f.value && f.ruleType === 'optional')
+                ? '<span class="text-teal-600 font-semibold"><i class="fa-solid fa-check"></i> Опционално</span>'
+                : (!f.value
+                    ? '<span class="text-amber-600 font-semibold">Празно</span>'
+                    : (f.isValid
+                        ? '<span class="text-emerald-600 font-semibold"><i class="fa-solid fa-check"></i> ОК</span>'
+                        : '<span class="text-red-600 font-semibold"><i class="fa-solid fa-xmark"></i> Грешка</span>'));
+
+            return `
+                    <div onclick="selectField('${f.id}')" class="p-2 bg-white rounded border border-slate-200 hover:border-blue-400 cursor-pointer flex justify-between items-center">
+                        <div class="truncate pr-2">
+                            <span class="font-medium text-slate-700">${f.label}</span>
+                            <span class="text-[10px] text-slate-400 block">X:${f.x}, Y:${f.y}, Z:${f.z} | ${f.width}x${f.height}px</span>
+                        </div>
+                        ${statusBadge}
+                    </div>
+                `;
+        }).join('');
+    }
+
+    function saveTemplateJSON() {
+        if (fields.length === 0) {
+            showToast('Нема полиња за зачувување во шаблон.', 'warning');
+            return;
+        }
+
+        const templateData = {
+            templateName: "Државен_Шаблон_Верификација",
+            createdAt: new Date().toISOString(),
+            fields: fields.map(({
+                                    id,
+                                    type,
+                                    label,
+                                    ruleType,
+                                    ruleDesc,
+                                    customRegex,
+                                    x,
+                                    y,
+                                    z,
+                                    width,
+                                    height,
+                                    fontSize
+                                }) => ({
+                id, type, label, ruleType, ruleDesc, customRegex,
+                coordinates: {x, y, z},
+                dimensions: {width, height, fontSize}
+            }))
+        };
+
+        const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(templateData, null, 2));
+        const downloadAnchor = document.createElement('a');
+        downloadAnchor.setAttribute("href", dataStr);
+        downloadAnchor.setAttribute("download", "sablon_koordinati_pravila.json");
+        document.body.appendChild(downloadAnchor);
+        downloadAnchor.click();
+        downloadAnchor.remove();
+
+        showToast('Шаблонот со координати и правила е зачуван!', 'success');
+    }
+
+    function downloadVerifiedDocument() {
+        if (fields.length === 0) {
+            showToast('Додадете и пополнете барем едно поле пред преземање.', 'warning');
+            return;
+        }
+
+        const previousMode = currentMode;
+        const previousSelected = selectedFieldId;
+        selectedFieldId = null;
+        setMode('fill');
+
+        showToast('Се генерира документот...', 'info');
+
+        const docElement = document.getElementById('documentContainer');
+
+        setTimeout(() => {
+            html2canvas(docElement, {
+                scale: 2,
+                useCORS: true,
+                height: docElement.scrollHeight,
+                windowHeight: docElement.scrollHeight
+            }).then(canvas => {
+                // Преземи ја сликата
+                const link = document.createElement('a');
+                link.download = 'Verifikuvan_Dokument_MK.png';
+                link.href = canvas.toDataURL('image/png');
+                link.click();
+
+                selectedFieldId = previousSelected;
+                setMode(previousMode);
+
+                openVerificationReport();
+            }).catch(err => {
+                console.error(err);
+                showToast('Настана грешка при генерирање на документот.', 'error');
+            });
+        }, 250);
+    }
+
+    function openVerificationReport() {
+        const tbody = document.getElementById('reportTableBody');
+        tbody.innerHTML = fields.map(f => {
+            const isValid = validateSingleField(f);
+            const statusHtml = isValid
+                ? `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-700"><i class="fa-solid fa-check"></i> ${f.ruleType === 'optional' && !f.value ? 'Опционално (ОК)' : 'Според правилото'}</span>`
+                : `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-red-100 text-red-700"><i class="fa-solid fa-xmark"></i> Не соодветствува</span>`;
+
+            return `
+                    <tr class="hover:bg-slate-50">
+                        <td class="p-3">
+                            <div class="font-semibold text-slate-800">${f.label}</div>
+                            <div class="text-xs text-slate-400">X: ${f.x}px, Y: ${f.y}px, Z: ${f.z}</div>
+                        </td>
+                        <td class="p-3 text-slate-600 text-xs">${f.ruleDesc}</td>
+                        <td class="p-3 font-mono text-xs font-semibold ${isValid ? 'text-slate-900' : 'text-red-600'}">
+                            ${f.value ? f.value : '<span class="italic text-slate-400">(празно)</span>'}
+                        </td>
+                        <td class="p-3 text-center">${statusHtml}</td>
+                    </tr>
+                `;
+        }).join('');
+
+        document.getElementById('verificationReportModal').classList.remove('hidden');
+    }
+
+    function closeReportModal() {
+        document.getElementById('verificationReportModal').classList.add('hidden');
+    }
+
+    function openNewRuleModal() {
+        document.getElementById('newRuleName').value = '';
+        document.getElementById('newRuleMinWords').value = 1;
+        document.getElementById('newRuleMinChars').value = 2;
+        document.getElementById('newRuleContentType').value = 'any';
+        document.getElementById('newRuleCap').checked = false;
+        document.getElementById('newRuleMustContain').value = '';
+        document.getElementById('newRuleModal').classList.remove('hidden');
+    }
+
+    function closeNewRuleModal() {
+        document.getElementById('newRuleModal').classList.add('hidden');
+    }
+
+    function saveCustomDropdownRule() {
+        const name = document.getElementById('newRuleName').value.trim();
+        if (!name) {
+            showToast('Внесете назив за новото правило!', 'warning');
+            return;
+        }
+
+        const minWords = parseInt(document.getElementById('newRuleMinWords').value) || 1;
+        const minChars = parseInt(document.getElementById('newRuleMinChars').value) || 1;
+        const contentType = document.getElementById('newRuleContentType').value;
+        const capitalized = document.getElementById('newRuleCap').checked;
+        const mustContain = document.getElementById('newRuleMustContain').value.trim();
+
+        const ruleId = 'user_rule_' + Date.now();
+
+        validationRules[ruleId] = {
+            name: name,
+            customConfig: {minWords, minChars, contentType, capitalized, mustContain}
+        };
+
+        const selectEl = document.getElementById('propRuleType');
+        const option = document.createElement('option');
+        option.value = ruleId;
+        option.textContent = name;
+        selectEl.insertBefore(option, selectEl.firstChild);
+
+        if (selectedFieldId) {
+            selectEl.value = ruleId;
+            updateSelectedField();
+        }
+
+        closeNewRuleModal();
+        showToast(`Правилото „${name}“ е додадено во листата!`, 'success');
+    }
+
+    function showToast(message, type = 'info') {
+        const container = document.getElementById('toastContainer');
+        if (!container) return;
+
+        const colors = {
+            success: 'bg-slate-900 text-white border-slate-800',
+            error: 'bg-red-700 text-white border-red-800',
+            warning: 'bg-amber-700 text-white border-amber-800',
+            info: 'bg-slate-800 text-white border-slate-700'
+        };
+
+        const toast = document.createElement('div');
+        toast.className = `px-4 py-2.5 rounded-lg shadow-md border text-xs font-medium flex items-center gap-2 transition-all duration-300 transform translate-y-2 opacity-0 pointer-events-auto ${colors[type] || colors.info}`;
+        toast.innerHTML = `<span>${message}</span>`;
+
+        container.appendChild(toast);
+
+        requestAnimationFrame(() => {
+            toast.classList.remove('translate-y-2', 'opacity-0');
+        });
+
+        setTimeout(() => {
+            toast.classList.add('opacity-0', 'translate-y-2');
+            setTimeout(() => toast.remove(), 300);
+        }, 3500);
+    }
+</script>
+</body>
+</html>
